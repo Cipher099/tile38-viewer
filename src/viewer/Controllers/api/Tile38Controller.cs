@@ -140,6 +140,73 @@ namespace tile38_viewer.Controllers
 
         
 
+        private IDatabase GetDatabase(){
+            if(redis == null){
+                string tile38Connection = _configuration.GetConnectionString("Tile38Connection");
+                redis = ConnectionMultiplexer.Connect(tile38Connection);
+                _logger.LogInformation($"Connected to Tile38 {tile38Connection}");
+            }
+            return redis.GetDatabase();
+        }
+
+        // Lists the ids of objects in a collection: SCAN key LIMIT n IDS
+        [HttpGet("SCAN/{key}")]
+        public JsonResult SCAN(string key, int limit = 1000){
+            try{
+                db = GetDatabase();
+
+                var result = db.Execute("SCAN", key, "LIMIT", limit, "IDS");
+
+                List<string> ids = new List<string>();
+
+                // Result: [cursor, [id, id, ...]]
+                RedisResult[] scanResult = (RedisResult[])result;
+                if(scanResult.Length > 1 && scanResult[1].Type == ResultType.MultiBulk){
+                    foreach(RedisResult id in (RedisResult[])scanResult[1]){
+                        ids.Add(id.ToString());
+                    }
+                }
+
+                ids.Sort(StringComparer.OrdinalIgnoreCase);
+                return new JsonResult(ids);
+            } catch(Exception ex){
+                string message = $"Unable to execute SCAN {key} against Tile38";
+                _logger.LogError(0, ex, message);
+                HttpContext.Response.StatusCode = 500;
+                return new JsonResult(new {message = message, exception = ex.Message});
+            }
+        }
+
+        // Retrieves a single object: GET key id
+        [HttpGet("GET/{key}/{id}")]
+        public IActionResult GET(string key, string id){
+            try{
+                db = GetDatabase();
+
+                var result = db.Execute("GET", key, id);
+
+                if(result.IsNull){
+                    return NotFound(new {message = $"{id} not found in {key}"});
+                }
+
+                // With fields Tile38 returns [object, [fields]]; otherwise just the object
+                string objectJson = result.Type == ResultType.MultiBulk
+                    ? ((RedisResult[])result)[0].ToString()
+                    : result.ToString();
+
+                return new JsonResult(new {
+                    key = key,
+                    id = id,
+                    @object = Newtonsoft.Json.Linq.JToken.Parse(objectJson)
+                });
+            } catch(Exception ex){
+                string message = $"Unable to execute GET {key} {id} against Tile38";
+                _logger.LogError(0, ex, message);
+                HttpContext.Response.StatusCode = 500;
+                return new JsonResult(new {message = message, exception = ex.Message});
+            }
+        }
+
         [HttpGet("WITHIN/{key}/{xMin}/{yMin}/{xMax}/{yMax}/{resubscribeToEvents}")]
         // public JsonResult WITHIN(string key, double xMin, double yMin, double xMax, double yMax){
         public JsonResult WITHIN(string key, string xMin, string yMin, string xMax, string yMax, string resubscribeToEvents){

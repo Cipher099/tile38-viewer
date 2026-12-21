@@ -30,7 +30,17 @@
     <script src="~/lib/signalr/signalr.js"></script>
 
 </head>
-<body>
+@{
+    bool fullScreen = ViewData["FullScreen"] as bool? ?? false;
+}
+<body class="@(fullScreen ? "fullscreen" : "")">
+    @if (fullScreen)
+    {
+        <partial name="_CookieConsentPartial" />
+        @RenderBody()
+    }
+    else
+    {
     <header>
         <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
             <div class="container">
@@ -65,6 +75,7 @@
             &copy; 2019 - tile38_viewer - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
         </div>
     </footer>
+    }
 
     <environment include="Development">
         <script src="~/lib/jquery/dist/jquery.js"></script>

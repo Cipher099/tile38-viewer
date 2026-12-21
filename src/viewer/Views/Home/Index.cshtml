@@ -1,5 +1,57 @@
 ﻿@{
-    ViewData["Title"] = "Home Page";
+    ViewData["Title"] = "Map";
+    ViewData["FullScreen"] = true;
 }
 
 <div id="map"></div>
+
+<aside id="control-panel" class="control-panel dock-left" aria-label="Map controls">
+    <div class="cp-header">
+        <span class="cp-title">tile38 viewer</span>
+        <div class="cp-actions">
+            <button type="button" id="cp-dock" class="cp-icon-btn" title="Move panel to the right" aria-label="Move panel to the right"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h11M10 2l3 3-3 3M14 11H3M6 8l-3 3 3 3"/></svg></button>
+            <button type="button" id="cp-collapse" class="cp-icon-btn" title="Hide panel" aria-label="Hide panel" aria-expanded="true">&#8212;</button>
+        </div>
+    </div>
+
+    <div class="cp-body">
+        <section class="cp-section">
+            <label for="cp-key" class="cp-label">Collection</label>
+            <select id="cp-key" class="form-control form-control-sm"></select>
+        </section>
+
+        <section class="cp-section">
+            <div class="cp-label">Follow object</div>
+            <div id="cp-follow-status" class="cp-follow-status idle">Not following</div>
+            <dl id="cp-follow-details" class="cp-follow-details" hidden>
+                <dt>Position</dt><dd id="cp-follow-pos">&ndash;</dd>
+                <dt>Updated</dt><dd id="cp-follow-time">&ndash;</dd>
+            </dl>
+            <div class="custom-control custom-checkbox cp-check">
+                <input type="checkbox" class="custom-control-input" id="cp-follow-zoom">
+                <label class="custom-control-label" for="cp-follow-zoom">Zoom in close</label>
+            </div>
+            <button type="button" id="cp-unfollow" class="btn btn-sm btn-outline-secondary btn-block" disabled>Stop following</button>
+        </section>
+
+        <section class="cp-section cp-section-grow">
+            <div class="cp-label-row">
+                <label for="cp-filter" class="cp-label">Objects <span id="cp-object-count" class="cp-count"></span></label>
+                <button type="button" id="cp-refresh" class="cp-link-btn" title="Reload object list">Refresh</button>
+            </div>
+            <input type="search" id="cp-filter" class="form-control form-control-sm" placeholder="Filter by id&hellip;" autocomplete="off">
+            <ul id="cp-objects" class="cp-list" role="listbox" aria-label="Objects in collection"></ul>
+        </section>
+
+        <section class="cp-section">
+            <div class="cp-label">Geofences</div>
+            <ul id="cp-geofences" class="cp-list cp-list-short"></ul>
+        </section>
+    </div>
+</aside>
+
+<button type="button" id="cp-show" class="cp-show dock-left" title="Show panel" aria-label="Show panel" hidden>&#9776;</button>
+
+@section Scripts {
+    <script src="~/js/map.js" asp-append-version="true"></script>
+}
