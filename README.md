@@ -57,6 +57,92 @@ SET traffic Bob POINT -41.278634 174.778848
 
 
 
+# Default map view
+The map opens at the position set by `MapView` in the viewer's [appsettings.json](src/viewer/appsettings.json):
+```
+"MapView": {
+  "Latitude": -33.923413,
+  "Longitude": 18.427477,
+  "Zoom": 17
+}
+```
+Change it in the file, or under **Default view** in the side panel. Saving from the panel updates `appsettings.json` on the server, so it applies to everyone using that viewer. Zoom is a whole number from 0 to 18.
+
+When running in Docker, the file is inside the container, so saved values are lost when the container is recreated. To set them permanently, add `MapView:Latitude`, `MapView:Longitude` and `MapView:Zoom` to [docker-environment-list](docker-environment-list). These take precedence over values saved from the panel.
+
+
+
+# Worker specification
+The worker ([src/worker](src/worker)) is a .NET Core 2.2 console application that bridges Tile38 and the viewer. It subscribes to Tile38 pub/sub channels and forwards each message, unmodified, to the viewer's SignalR hub, which broadcasts it to connected browsers.
+
+```
+Tile38 --(pub/sub)--> worker --(SignalR)--> viewer /movementHub --(SignalR)--> browser
+```
+
+## Behaviour
+On startup the worker connects to the hub and to Tile38, then runs the two scans below. Each scan repeats on its own timer so that new geofences and keys are picked up without a restart.
+
+| Scan | Tile38 commands | Subscribes to | Hub method invoked |
+| --- | --- | --- | --- |
+| Geofences | `CHANS *` | Every channel except the worker's own `view<key>` channels | `emitGeoFence` |
+| Keys | `KEYS *`, then `SETCHAN` for each key | The `view<key>` channel it creates for each key | `emitGeoJSON` |
+
+For each key, the worker creates (or replaces) this channel in Tile38:
+```
+SETCHAN view<key> WITHIN <key> FENCE DETECT enter,exit,cross,inside BOUNDS -90 -180 90 180
+```
+
+Both hub methods take a single string argument: the JSON message published by Tile38.
+
+Each channel is subscribed to only once, however many scans run. If the hub is unavailable at startup or the connection drops, the worker retries every 1 to 5 seconds until it connects. Messages received while disconnected are not queued.
+
+## Configuration
+Settings are loaded in this order, with later sources overriding earlier ones:
+1. `appsettings.json` (required)
+2. `appsettings.<environment>.json` (optional), where `<environment>` is the lowercased value of the `EnvironmentName` environment variable
+3. `appsettings.secret.json` (optional)
+4. Environment variables
+
+| Setting | Default | Docker Compose value | Description |
+| --- | --- | --- | --- |
+| `ConnectionStrings:Tile38Connection` | `localhost:9851` | `tile38:9851` | Tile38 host and port |
+| `ConnectionStrings:HubConnection` | `http://localhost:5000/movementHub` | `http://tile38-viewer/movementHub` | URL of the viewer's SignalR hub |
+| `AllowInvalidHubCertificate` | `false` | *(not set)* | Set to `true` to skip TLS certificate validation for the hub, for example with a self-signed development certificate. Do not use in production |
+| `ScanForNewGeoFences_ms` | `60000` | `60000` | Interval between geofence scans, in milliseconds |
+| `ScanForNewKeys_ms` | `60000` | `60000` | Interval between key scans, in milliseconds |
+| `NLogConfigurationFilePath` | `nlog.config` | *(not set)* | Path to the NLog configuration file |
+
+The Docker Compose values are set in [docker-environment-list](docker-environment-list).
+
+## Running locally
+Requires the .NET Core 2.2 SDK, with Tile38 and the viewer already running:
+```
+cd src/worker
+dotnet run
+```
+
+The viewer redirects HTTP to HTTPS in local development, so trust its development certificate first with `dotnet dev-certs https --trust`, or set `AllowInvalidHubCertificate` to `true`.
+
+Or build the Docker image from the repository root:
+```
+docker build -t tile38-worker src/worker
+```
+
+## Logging
+Logs are written with NLog to the console (Info and above) and to `./logs/`:
+
+| File | Minimum level | Archived | Archives kept |
+| --- | --- | --- | --- |
+| `tile38-listener-debug.log` | Debug | Hourly | 24 |
+| `tile38-listener-info.log` | Info | Daily | 7 |
+| `tile38-listener-warn.log` | Warn | Daily | 7 |
+| `tile38-listener-error.log` | Error | Daily | 30 |
+
+## Reserved channel names
+The worker owns the channel named `view<key>` for each key (for example `viewtraffic` for the key `traffic`) and overwrites any existing channel with that name. Other names starting with `view` are fine to use for your own geofences.
+
+
+
 # Walkthrough start on Ubuntu Server 18.04 LTS (HVM)
 https://docs.docker.com/install/linux/docker-ce/ubuntu/
 ```

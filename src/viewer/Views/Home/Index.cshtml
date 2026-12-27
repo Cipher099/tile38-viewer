@@ -1,9 +1,14 @@
-﻿@{
+﻿@model MapViewSettings
+@using System.Globalization
+@{
+    // Always use a decimal point, whatever the server's culture
+    string latitude = Model.Latitude.ToString("R", CultureInfo.InvariantCulture);
+    string longitude = Model.Longitude.ToString("R", CultureInfo.InvariantCulture);
     ViewData["Title"] = "Map";
     ViewData["FullScreen"] = true;
 }
 
-<div id="map"></div>
+<div id="map" data-latitude="@latitude" data-longitude="@longitude" data-zoom="@Model.Zoom"></div>
 
 <aside id="control-panel" class="control-panel dock-left" aria-label="Map controls">
     <div class="cp-header">
@@ -46,6 +51,25 @@
         <section class="cp-section">
             <div class="cp-label">Geofences</div>
             <ul id="cp-geofences" class="cp-list cp-list-short"></ul>
+        </section>
+
+        <section class="cp-section">
+            <div class="cp-label-row">
+                <div class="cp-label">Default view</div>
+                <button type="button" id="cp-view-current" class="cp-link-btn" title="Fill in the map's current position and zoom">Use current view</button>
+            </div>
+            <form id="cp-view-form">
+                <div class="cp-view-fields">
+                    <label for="cp-view-lat">Latitude</label>
+                    <input type="number" id="cp-view-lat" class="form-control form-control-sm" min="-90" max="90" step="any" required value="@latitude">
+                    <label for="cp-view-lng">Longitude</label>
+                    <input type="number" id="cp-view-lng" class="form-control form-control-sm" min="-180" max="180" step="any" required value="@longitude">
+                    <label for="cp-view-zoom">Zoom</label>
+                    <input type="number" id="cp-view-zoom" class="form-control form-control-sm" min="0" max="@MapViewSettings.MaxZoom" step="1" required value="@Model.Zoom">
+                </div>
+                <button type="submit" id="cp-view-save" class="btn btn-sm btn-primary btn-block">Save default view</button>
+                <div id="cp-view-status" class="cp-view-status" role="status"></div>
+            </form>
         </section>
     </div>
 </aside>

@@ -269,6 +269,33 @@ body.fullscreen #cookieConsent {
   font-family: SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.cp-view-fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 0.5rem;
+}
+
+.cp-view-fields label {
+  margin: 0;
+  color: #6c757d;
+}
+
+.cp-view-status {
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: #6c757d;
+}
+
+.cp-view-status:empty {
+  display: none;
+}
+
+.cp-view-status.error {
+  color: #c92a2a;
+}
+
 .cp-check {
   margin-bottom: 0.5rem;
 }

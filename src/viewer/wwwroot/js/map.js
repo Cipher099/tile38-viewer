@@ -54,7 +54,10 @@
     // Map
     // ---------------------------------------------------------------------
 
-    var map = L.map('map', { worldCopyJump: true }).setView([0, 0], 2);
+    // The default view comes from MapView in appsettings.json, via the page.
+    var defaultView = document.getElementById('map').dataset;
+    var map = L.map('map', { worldCopyJump: true })
+        .setView([Number(defaultView.latitude), Number(defaultView.longitude)], Number(defaultView.zoom));
 
     L.tileLayer(tileLayerUrl, {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -283,6 +286,58 @@
             geoFenceList.appendChild(li);
         });
     }
+
+    // ---------------------------------------------------------------------
+    // Control panel: default view
+    // ---------------------------------------------------------------------
+
+    var viewLat = document.getElementById('cp-view-lat');
+    var viewLng = document.getElementById('cp-view-lng');
+    var viewZoom = document.getElementById('cp-view-zoom');
+    var viewSave = document.getElementById('cp-view-save');
+    var viewStatus = document.getElementById('cp-view-status');
+
+    function setViewStatus(message, isError) {
+        viewStatus.textContent = message;
+        viewStatus.classList.toggle('error', isError);
+    }
+
+    document.getElementById('cp-view-current').addEventListener('click', function () {
+        var centre = map.getCenter().wrap();
+        viewLat.value = centre.lat.toFixed(6);
+        viewLng.value = centre.lng.toFixed(6);
+        viewZoom.value = map.getZoom();
+        setViewStatus('Not saved yet', false);
+    });
+
+    // The browser checks the fields' ranges before this fires.
+    document.getElementById('cp-view-form').addEventListener('submit', function (event) {
+        event.preventDefault();
+        var view = {
+            latitude: Number(viewLat.value),
+            longitude: Number(viewLng.value),
+            zoom: Number(viewZoom.value)
+        };
+
+        viewSave.disabled = true;
+        setViewStatus('Saving…', false);
+
+        $.ajax({
+            url: 'Home/MapView',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify(view)
+        }).done(function () {
+            setViewStatus('Saved', false);
+            stopFollowing();
+            map.setView([view.latitude, view.longitude], view.zoom);
+        }).fail(function (err) {
+            console.error('Error saving default view', err);
+            setViewStatus((err.responseJSON && err.responseJSON.message) || 'Could not save the default view', true);
+        }).always(function () {
+            viewSave.disabled = false;
+        });
+    });
 
     // ---------------------------------------------------------------------
     // Following
@@ -515,16 +570,13 @@
 
     $.getJSON('api/Tile38/GeoFences', function (data) {
         if (data.features.length > 0) {
-            var geoFences = L.geoJson(data, {
+            L.geoJson(data, {
                 onEachFeature: function (feature, layer) {
                     layer.bindPopup('<p>' + $('<div>').text(feature.properties.Name).html() + '</p>');
                     mapGeoFences[feature.properties.Name] = layer;
                 }
             }).addTo(map);
 
-            if (!followed) {
-                map.fitBounds(geoFences.getBounds());
-            }
             geoFenceList.setAttribute('data-empty', 'No geofences');
         } else {
             console.warn('Geofences collection is empty.');

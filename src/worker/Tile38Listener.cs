@@ -33,10 +33,15 @@ namespace worker
         private Timer scanForNewGeoFencesTimer = null;
         private Timer scanForNewKeysTimer = null;
 
-        bool ValidateCertificate(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors)
+        // The scans run on separate timer threads, so they take this lock before using the state below or connecting to Tile38.
+        private readonly object scanLock = new object();
+
+        // Channels already subscribed to. StackExchange.Redis adds a handler per Subscribe call, so subscribing twice duplicates messages.
+        private readonly HashSet<string> subscribedChannels = new HashSet<string>();
+
+        // Only used when AllowInvalidHubCertificate is enabled.
+        bool AcceptAnyCertificate(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors)
         {
-            // TODO: You can do custom validation here, or just return true to always accept the certificate.
-            // DO NOT use custom validation logic in a production application as it is insecure.
             return true;
         }
         
@@ -46,23 +51,28 @@ namespace worker
 
             _logger.Debug("Hello from Tile38 Listener");
 
-            // // Ignore invalid HTTPS cert
-            // ServicePointManager.ServerCertificateValidationCallback +=
-            //                 (sender, certificate, chain, sslPolicyErrors) => true;
-                            
+            bool allowInvalidHubCertificate = _configuration.GetValue<bool>("AllowInvalidHubCertificate");
+            if(allowInvalidHubCertificate){
+                _logger.Warn("AllowInvalidHubCertificate is enabled - the hub's TLS certificate will not be validated.");
+            }
+
             connection = new HubConnectionBuilder()
                 .WithUrl(_configuration.GetConnectionString("HubConnection"), options =>
                     {
+                        if(!allowInvalidHubCertificate){
+                            return;
+                        }
+
                         // https://github.com/aspnet/SignalR/issues/3145
                         options.WebSocketConfiguration = (config) =>
                         {
-                            config.RemoteCertificateValidationCallback = ValidateCertificate;
+                            config.RemoteCertificateValidationCallback = AcceptAnyCertificate;
                         };
                         options.HttpMessageHandlerFactory = (handler) =>
                         {
                             if (handler is HttpClientHandler clientHandler)
                             {
-                                clientHandler.ServerCertificateCustomValidationCallback = ValidateCertificate;
+                                clientHandler.ServerCertificateCustomValidationCallback = AcceptAnyCertificate;
                             }
                             return handler;
                         };
@@ -78,22 +88,41 @@ namespace worker
             connection.Closed += async (error) =>
             {
                 _logger.Error(error);
-                await Task.Delay(new Random().Next(0,5) * 1000);
-                await connection.StartAsync();
+                await Task.Delay(HubRetryDelay());
+                await ConnectToHub();
             };      
         }
 
-        public async void ConnectToHub(){
-            try{
-                await connection.StartAsync();
-            } catch(System.Net.Http.HttpRequestException ex){
-                _logger.Error("Unable to connect to Hub - please ensure that Viewer container is running.");
-                _logger.Error("_configuration.GetConnectionString(\"HubConnection\")");
-                _logger.Error(_configuration.GetConnectionString("HubConnection"));
-                _logger.Error(ex);
-            } catch(Exception ex){
-                _logger.Error(ex);
+        private static TimeSpan HubRetryDelay(){
+            return TimeSpan.FromSeconds(new Random().Next(1, 6));
+        }
+
+        // Keeps trying until the hub accepts the connection.
+        public async Task ConnectToHub(){
+            string hubConnection = _configuration.GetConnectionString("HubConnection");
+
+            while(true){
+                try{
+                    await connection.StartAsync();
+                    _logger.Info($"Connected to Hub {hubConnection}");
+                    return;
+                } catch(Exception ex){
+                    _logger.Error(ex, $"Unable to connect to Hub {hubConnection} - please ensure that Viewer container is running. Retrying...");
+                }
+
+                await Task.Delay(HubRetryDelay());
             }
+        }
+
+        // Subscribes to a channel unless already subscribed. Callers must hold scanLock.
+        private void SubscribeOnce(string channelName, Action<RedisChannel, RedisValue> handler){
+            if(subscribedChannels.Contains(channelName)){
+                return;
+            }
+
+            _logger.Info($"Subscribing to {channelName} ...");
+            redis.GetSubscriber().Subscribe(channelName, handler);
+            subscribedChannels.Add(channelName);
         }
 
         private void scanForNewGeoFencesTimerCallback(object state)
@@ -150,6 +179,7 @@ namespace worker
         }
 
         public bool SubscribeToGeoFences(){
+            lock(scanLock)
             try{
                 if(redis == null){
                     string tile38Connection = _configuration.GetConnectionString("Tile38Connection");
@@ -181,11 +211,11 @@ namespace worker
                     System.Diagnostics.Debug.Assert(childRedisArrayResult[0].Type == ResultType.BulkString);
 
                     string channelName = childRedisArrayResult[0].ToString();
-                    if(!channelName.StartsWith(viewPrefix)){
-                        _logger.Info($"Subscribing to GeoFence {childRedisArrayResult[0].ToString()} ...");
 
-                        ISubscriber sub = redis.GetSubscriber();
-                        sub.Subscribe(channelName, (channel, message) => {
+                    // Second property is the key the geofence watches. Skip the view<key> channels created by SubscribeToEvents.
+                    string key = childRedisArrayResult[1].ToString();
+                    if(channelName != viewPrefix + key){
+                        SubscribeOnce(channelName, (channel, message) => {
                             _logger.Info($"Emitting GeoFence {channel} ... {message.ToString()}");
                             connection.InvokeAsync("emitGeoFence", message.ToString());
                         });
@@ -206,6 +236,7 @@ namespace worker
         }
 
         public bool SubscribeToEvents(string filter){
+            lock(scanLock)
             try{
                 if(redis == null){
                     string tile38Connection = _configuration.GetConnectionString("Tile38Connection");
@@ -223,12 +254,11 @@ namespace worker
                 foreach(string key in KEYS(filter)){
                     string viewName = viewPrefix + key;
 
-                    _logger.Info($"SETCHAN {viewName} WITHIN {key} FENCE DETECT enter,exit,cross,inside BOUNDS -180 0 180 180");
-                    var result = db.Execute("SETCHAN",  viewName, "WITHIN", key, "FENCE", "DETECT", "enter,exit,cross,inside", "BOUNDS", -180, 0, 180, 180);
+                    _logger.Info($"SETCHAN {viewName} WITHIN {key} FENCE DETECT enter,exit,cross,inside BOUNDS -90 -180 90 180");
+                    var result = db.Execute("SETCHAN",  viewName, "WITHIN", key, "FENCE", "DETECT", "enter,exit,cross,inside", "BOUNDS", -90, -180, 90, 180);
                     _logger.Debug(result.ToString());
 
-                    ISubscriber sub = redis.GetSubscriber();
-                    sub.Subscribe(viewName, (channel, message) => {
+                    SubscribeOnce(viewName, (channel, message) => {
 
                         string strMessage = message.ToString();                        
                         // _logger.Debug($"Emitting Event.... {message.ToString()}");
