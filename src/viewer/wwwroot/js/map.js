@@ -25,6 +25,19 @@
     var defaultMarkerStyle = { color: '#3388ff', fillColor: '#3388ff', fillOpacity: 0.5, radius: 10 };
     var followedMarkerStyle = { color: '#d9480f', fillColor: '#fd7e14', fillOpacity: 0.8, radius: 14 };
 
+    // Objects whose id starts with this (ignoring case) are drawn as a train instead of a circle.
+    var trainIdPrefix = 'trn';
+    var trainIcon = L.divIcon({
+        className: 'train-marker',
+        iconSize: [28, 28],
+        tooltipAnchor: [0, -8],
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="'
+            + 'M8 3h8a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3l2 3h-2.4l-1.3-2H9.7l-1.3 2H6l2-3a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z'
+            + 'M7 7v4h10V7z'
+            + 'M8.5 13a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z'
+            + 'M15.5 13a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z"/></svg>'
+    });
+
     var storage = {
         get: function (name, fallback) {
             try { var v = window.localStorage.getItem('tile38viewer.' + name); return v === null ? fallback : v; }
@@ -455,16 +468,27 @@
         return followed !== null && followed.id === id;
     }
 
+    function isTrain(id) {
+        return id.toLowerCase().indexOf(trainIdPrefix.toLowerCase()) === 0;
+    }
+
+    function styleMarker(id) {
+        var marker = markers[id];
+        if (isTrain(id)) {
+            marker.getElement().classList.toggle('followed', isFollowed(id));
+            marker.setZIndexOffset(isFollowed(id) ? 1000 : 0);
+            return;
+        }
+        var style = isFollowed(id) ? followedMarkerStyle : defaultMarkerStyle;
+        marker.setStyle(style);
+        marker.setRadius(style.radius);
+        if (isFollowed(id)) {
+            marker.bringToFront();
+        }
+    }
+
     function styleMarkers() {
-        Object.keys(markers).forEach(function (id) {
-            var marker = markers[id];
-            var style = isFollowed(id) ? followedMarkerStyle : defaultMarkerStyle;
-            marker.setStyle(style);
-            marker.setRadius(style.radius);
-            if (isFollowed(id)) {
-                marker.bringToFront();
-            }
-        });
+        Object.keys(markers).forEach(styleMarker);
     }
 
     function clearMarkers() {
@@ -514,8 +538,10 @@
 
             marker.setLatLng(newLatLng);
         } else {
-            var style = isFollowed(data.id) ? followedMarkerStyle : defaultMarkerStyle;
-            marker = L.circleMarker(newLatLng, style).addTo(map);
+            marker = isTrain(data.id)
+                ? L.marker(newLatLng, { icon: trainIcon })
+                : L.circleMarker(newLatLng, defaultMarkerStyle);
+            marker.addTo(map);
             marker.bindTooltip(data.name || data.id, { direction: 'top', offset: [0, -8] });
             marker.on('click', function () {
                 startFollowing(data.key || currentKey, data.id);
@@ -524,7 +550,7 @@
         }
 
         if (isFollowed(data.id)) {
-            marker.bringToFront();
+            styleMarker(data.id);
             onFollowedMoved(marker.getLatLng());
         }
     }
